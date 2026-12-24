@@ -348,6 +348,41 @@ test.describe('WordRush multiplayer production-like E2E', () => {
     }
   });
 
+  test('Realtime broadcasts notify subscribed players when a guest joins', async ({ page }) => {
+    requiredEnv();
+    await page.goto('/');
+    const hostResult = await edgeRequest({ action: 'create', name: `RealtimeHost${Date.now().toString().slice(-7)}`, genre: 'Random', difficulty: 'Normal' });
+    expect(hostResult.status).toBe(200);
+    const hostSession = hostResult.body.session;
+    const channelReady = await page.evaluate(async ({ url, key, roomId }) => {
+      const client = (window as any).supabase.createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+      const channel = client.channel('wordrush-room-' + roomId, { config: { broadcast: { self: false } } });
+      const received = new Promise(resolve => channel.on('broadcast', { event: 'room_changed' }, payload => resolve(payload)));
+      const status = await new Promise<string>(resolve => channel.subscribe(value => { if (value === 'SUBSCRIBED' || value === 'CHANNEL_ERROR' || value === 'TIMED_OUT') resolve(value); }));
+      if (status !== 'SUBSCRIBED') throw new Error('Realtime channel did not subscribe: ' + status);
+      (window as any).__wordrushRealtime = { client, channel, received };
+      return status;
+    }, { url: SUPABASE_URL!, key: ANON_KEY!, roomId: hostSession.room_id });
+    expect(channelReady).toBe('SUBSCRIBED');
+    try {
+      const joined = await edgeRequest({ action: 'join', code: hostSession.room_code, name: 'RealtimeGuest' });
+      expect(joined.status).toBe(200);
+      const event = await page.evaluate(async () => {
+        return await Promise.race([
+          (window as any).__wordrushRealtime.received,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out waiting for room_changed broadcast')), 8000))
+        ]);
+      });
+      expect((event as any).payload.event).toBe('player_joined');
+    } finally {
+      await page.evaluate(async () => {
+        const value = (window as any).__wordrushRealtime;
+        if (value) await value.client.removeChannel(value.channel);
+      });
+      await edgeRequest({ action: 'close', session: hostSession }).catch(() => undefined);
+    }
+  });
+
   test('simultaneous correct submissions receive unique ordered scores and a consistent leaderboard', async () => {
     requiredEnv();
     const hostResult = await edgeRequest({ action: 'create', name: `RaceHost${Date.now().toString().slice(-8)}`, genre: 'Random', difficulty: 'Normal' });
