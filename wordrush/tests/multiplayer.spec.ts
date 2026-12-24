@@ -2,12 +2,13 @@ import { test, expect, Browser, Page } from '@playwright/test';
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const ANON_KEY = process.env.SUPABASE_ANON_KEY;
 const API_URL = process.env.WORDRUSH_BATTLE_API_URL ||
   (SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/wordrush-battle` : '');
 
 function requiredEnv() {
   for (const [name, value] of Object.entries({
-    SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, WORDRUSH_BATTLE_API_URL: API_URL
+    SUPABASE_URL, SUPABASE_ANON_KEY: ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, WORDRUSH_BATTLE_API_URL: API_URL
   })) if (!value) throw new Error(`Missing ${name}; configure E2E secrets for a dedicated test project.`);
 }
 
@@ -28,7 +29,7 @@ async function battleCall(page: Page, action: string, extra: Record<string, unkn
   const result = await page.evaluate(async ({ api, session, action, extra }) => {
     const response = await fetch(api, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', apikey: 'sb_publishable_iAp3tcO1I6b2b0W-9HccBw_B52dMZe2' },
+      headers: { 'Content-Type': 'application/json', apikey: ANON_KEY! },
       body: JSON.stringify({ action, session, ...extra })
     });
     return { status: response.status, body: await response.json() };
