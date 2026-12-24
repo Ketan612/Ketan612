@@ -321,4 +321,31 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       await edgeRequest({ action: 'close', session: hostSession }).catch(() => undefined);
     }
   });
+
+  test('concurrent room joins remain consistent under a 30-player burst', async () => {
+    requiredEnv();
+    const hostResult = await edgeRequest({ action: 'create', name: `BurstHost${Date.now().toString().slice(-8)}`, genre: 'Random', difficulty: 'Normal' });
+    expect(hostResult.status).toBe(200);
+    const hostSession = hostResult.body.session;
+    const roomCode = String(hostSession.room_code);
+    try {
+      const startedAt = Date.now();
+      const joins = await Promise.all(Array.from({ length: 29 }, (_, index) =>
+        edgeRequest({ action: 'join', code: roomCode, name: `BurstGuest${String(index + 1).padStart(2, '0')}` })
+      ));
+      const elapsedMs = Date.now() - startedAt;
+      expect(joins.every((result) => result.status === 200), 'all 29 concurrent guest joins should succeed').toBe(true);
+      const players = await adminRows(`wr_players?room_id=eq.${encodeURIComponent(hostSession.room_id)}&select=id,display_name,is_host`);
+      expect(players).toHaveLength(30);
+      expect(new Set(players.map((player: any) => player.display_name)).size).toBe(30);
+      expect(players.filter((player: any) => player.is_host)).toHaveLength(1);
+      const state = await edgeRequest({ action: 'state', session: hostSession });
+      expect(state.status).toBe(200);
+      expect(state.body.players).toHaveLength(30);
+      console.log(`30-player concurrent join burst completed in ${elapsedMs}ms`);
+    } finally {
+      await edgeRequest({ action: 'close', session: hostSession }).catch(() => undefined);
+    }
+  });
+
 });
