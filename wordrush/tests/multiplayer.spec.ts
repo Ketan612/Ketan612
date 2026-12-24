@@ -59,6 +59,19 @@ async function expectCorrectSubmission(roomId: string, roundNumber: number, play
   }, { timeout: 15_000, message: `Player ${playerId} should have a correct submission for round ${roundNumber}` }).toBe(true);
 }
 
+async function expectIncorrectSubmission(roomId: string, roundNumber: number, playerId: string, guess: string) {
+  const rounds = await adminRows(
+    `wr_rounds?room_id=eq.${encodeURIComponent(roomId)}&round_number=eq.${roundNumber}&select=id&limit=1`
+  );
+  if (!rounds?.[0]?.id) throw new Error(`Could not find round ${roundNumber}`);
+  await expect.poll(async () => {
+    const rows = await adminRows(
+      `wr_submissions?round_id=eq.${encodeURIComponent(rounds[0].id)}&player_id=eq.${encodeURIComponent(playerId)}&guess=eq.${encodeURIComponent(guess)}&select=is_correct,points_awarded`
+    );
+    return rows.some((row: any) => row.is_correct === false && Number(row.points_awarded) === 0);
+  }, { timeout: 15_000, message: `Player ${playerId}'s wrong guess should be stored with zero points` }).toBe(true);
+}
+
 async function waitForRound(page: Page, round: number) {
   await expect(page.locator('#battleHud')).toBeVisible();
   await expect(page.locator('#battleHudRound')).toContainText(`ROUND ${round} OF 10`, { timeout: 25_000 });
@@ -125,12 +138,21 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       );
       expect(pack).toHaveLength(10);
 
-      // Prepared word pack: a different round's answer is valid, but is not this round's answer.
+      // Submit a real, dictionary-valid but incorrect guess through the UI.
+      // It must be visible as an incorrect retry, persist server-side, and award no points.
       const packGuess = pack.map((x: any) => String(x.word).toUpperCase()).find((w: string) => w !== answer1);
       expect(packGuess).toBeTruthy();
-      const preparedResult = await battleCall(host, 'guess', { guess: packGuess });
-      expect(preparedResult.status).toBe(200);
-      expect(preparedResult.body.correct).toBe(false);
+      const hostPlayerId = hostSession.player_id;
+      await host.locator('#battleGuess').fill(packGuess);
+      await host.locator('#battleSubmit').click();
+      await expect(host.locator('#battleFeedback')).toContainText('Not quite');
+      await expect(host.locator('#battleLeaderboard')).toContainText('Incorrect · retry');
+      await expectIncorrectSubmission(roomId, 1, hostPlayerId, packGuess);
+      const afterWrongGuess = await adminRows(
+        `wr_players?id=eq.${encodeURIComponent(hostPlayerId)}&select=score,correct_count&limit=1`
+      );
+      expect(Number(afterWrongGuess[0]?.score)).toBe(0);
+      expect(Number(afterWrongGuess[0]?.correct_count)).toBe(0);
 
       const packWords = new Set(pack.map((x: any) => String(x.word).toUpperCase()));
       const bankRows = await adminRows(
