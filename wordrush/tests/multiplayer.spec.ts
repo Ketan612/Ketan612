@@ -38,10 +38,12 @@ async function battleCall(page: Page, action: string, extra: Record<string, unkn
 }
 
 async function typeAndSubmit(page: Page, word: string) {
-  const input = page.locator('#battleGuess');
-  await expect(input).toBeVisible();
+  // Multiplayer uses the same Wordle-style tile board as single-player.
+  // The hidden mobile input feeds letters into the board; Enter submits
+  // through the multiplayer server-side handler.
+  const input = page.locator('#mobileInput');
   await input.fill(word);
-  await page.locator('#battleSubmit').click();
+  await page.locator('#submitGuess').click();
 }
 
 async function waitForRound(page: Page, round: number) {
