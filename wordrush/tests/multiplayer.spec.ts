@@ -348,4 +348,52 @@ test.describe('WordRush multiplayer production-like E2E', () => {
     }
   });
 
+  test('simultaneous correct submissions receive unique ordered scores and a consistent leaderboard', async () => {
+    requiredEnv();
+    const hostResult = await edgeRequest({ action: 'create', name: `RaceHost${Date.now().toString().slice(-8)}`, genre: 'Random', difficulty: 'Normal' });
+    expect(hostResult.status).toBe(200);
+    const hostSession = hostResult.body.session;
+    const sessions: any[] = [hostSession];
+    try {
+      for (let i = 1; i <= 7; i++) {
+        const joined = await edgeRequest({ action: 'join', code: hostSession.room_code, name: `RaceGuest${i}` });
+        expect(joined.status).toBe(200);
+        sessions.push(joined.body.session);
+      }
+      const started = await edgeRequest({ action: 'start', session: hostSession });
+      expect(started.status).toBe(200);
+      const roundRows = await adminRows(`wr_rounds?room_id=eq.${encodeURIComponent(hostSession.room_id)}&round_number=eq.1&select=id,answer&limit=1`);
+      expect(roundRows).toHaveLength(1);
+      const round = roundRows[0];
+
+      const startedAt = Date.now();
+      const submissions = await Promise.all(sessions.map(session =>
+        edgeRequest({ action: 'guess', session, guess: round.answer })
+      ));
+      const elapsedMs = Date.now() - startedAt;
+      expect(submissions.every(result => result.status === 200 && result.body.correct === true),
+        'all eight simultaneous correct submissions should be accepted').toBe(true);
+
+      const persisted = await adminRows(`wr_submissions?round_id=eq.${encodeURIComponent(round.id)}&is_correct=eq.true&select=player_id,submission_order,points_awarded&order=submission_order.asc`);
+      expect(persisted).toHaveLength(8);
+      expect(persisted.map((row: any) => Number(row.submission_order))).toEqual([1,2,3,4,5,6,7,8]);
+      expect(persisted.map((row: any) => Number(row.points_awarded))).toEqual([100,95,90,85,80,75,70,70]);
+
+      const players = await adminRows(`wr_players?room_id=eq.${encodeURIComponent(hostSession.room_id)}&select=id,score,correct_count`);
+      expect(players).toHaveLength(8);
+      for (const player of players) {
+        expect(Number(player.correct_count)).toBe(1);
+        const submission = persisted.find((row: any) => row.player_id === player.id);
+        expect(Number(player.score)).toBe(Number(submission.points_awarded));
+      }
+      const state = await edgeRequest({ action: 'state', session: hostSession });
+      expect(state.status).toBe(200);
+      expect(state.body.leaderboard).toHaveLength(8);
+      expect(state.body.leaderboard.reduce((sum: number, player: any) => sum + Number(player.score), 0)).toBe(665);
+      console.log(`8-player simultaneous correct submissions completed in ${elapsedMs}ms`);
+    } finally {
+      await edgeRequest({ action: 'close', session: hostSession }).catch(() => undefined);
+    }
+  });
+
 });
