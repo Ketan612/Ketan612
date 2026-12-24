@@ -22,7 +22,7 @@ supabase db reset
 supabase status -o env
 ```
 
-Read the generated `API_URL`, `ANON_KEY` and `SERVICE_ROLE_KEY` values. In a second terminal:
+Read the generated `API_URL`, `ANON_KEY` and `SERVICE_ROLE_KEY` values. In a second terminal, from the repository root:
 
 ```bash
 cd wordrush
@@ -37,7 +37,7 @@ EOF
 In a disposable working copy of `index.html`, replace the production API URL and publishable key constants with the local API URL and anon key. Then run:
 
 ```bash
-supabase functions serve wordrush-battle --no-verify-jwt --env-file supabase/.env.local
+(cd .. && supabase functions serve wordrush-battle --no-verify-jwt --env-file wordrush/supabase/.env.local)
 python3 -m http.server 4173
 ```
 
