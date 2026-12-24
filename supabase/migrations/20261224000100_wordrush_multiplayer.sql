@@ -188,3 +188,24 @@ revoke all on public.wr_rooms,public.wr_players,public.wr_rounds,public.wr_submi
 grant all on public.wr_rooms,public.wr_players,public.wr_rounds,public.wr_submissions,public.wr_room_word_packs,public.wr_used_words,public.wr_word_bank to service_role;
 grant execute on function public.wr_create_room(text,text,text,text,text),public.wr_join_room(text,text,text),public.wr_start_round(uuid,uuid,text,text,text),public.wr_submit_guess(uuid,uuid,uuid,text,text),public.wr_match_average_times(uuid) to service_role;
 revoke execute on function public.wr_create_room(text,text,text,text,text),public.wr_join_room(text,text,text),public.wr_start_round(uuid,uuid,text,text,text),public.wr_submit_guess(uuid,uuid,uuid,text,text),public.wr_match_average_times(uuid) from public,anon,authenticated;
+
+-- Match production Realtime publication membership for live room updates.
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname='supabase_realtime' and schemaname='public' and tablename='wr_rooms'
+  ) then alter publication supabase_realtime add table public.wr_rooms; end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname='supabase_realtime' and schemaname='public' and tablename='wr_players'
+  ) then alter publication supabase_realtime add table public.wr_players; end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname='supabase_realtime' and schemaname='public' and tablename='wr_rounds'
+  ) then alter publication supabase_realtime add table public.wr_rounds; end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname='supabase_realtime' and schemaname='public' and tablename='wr_submissions'
+  ) then alter publication supabase_realtime add table public.wr_submissions; end if;
+end $$;
