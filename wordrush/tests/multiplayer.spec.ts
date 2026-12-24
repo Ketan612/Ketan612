@@ -146,9 +146,9 @@ test.describe('WordRush multiplayer production-like E2E', () => {
         }
         const answer = await getRoundAnswer(roomId, round);
         await typeAndSubmit(host, answer);
-        await expect(host.locator('#battleFeedback')).toContainText(/Correct!|points/i, { timeout: 10_000 });
+        await expect(host.locator('#message')).toContainText(/Correct!|points/i, { timeout: 10_000 });
         await typeAndSubmit(guest, answer);
-        await expect(guest.locator('#battleFeedback')).toContainText(/Correct!|points/i, { timeout: 10_000 });
+        await expect(guest.locator('#message')).toContainText(/Correct!|points/i, { timeout: 10_000 });
       }
 
       await expect(host.locator('#battleFinished')).toBeVisible({ timeout: 35_000 });
