@@ -8,7 +8,7 @@ This suite runs a complete multiplayer match against a fresh **local Supabase st
 2. Applies the checked-in WordRush schema migration to a clean local database.
 3. Serves the checked-in `wordrush-battle` Edge Function locally.
 4. Serves a temporary app copy configured for the local Supabase URL and local publishable key.
-5. Runs the two-browser Playwright test and uploads reports/traces.
+5. Runs the two-browser Playwright test and uploads the HTML report, screenshots, MP4 session videos and Playwright traces.
 
 The local database and services are discarded when the job ends.
 
@@ -64,3 +64,14 @@ npm run test:e2e
 - Prepared pack, local dictionary, API dictionary and invalid-word validation.
 - Correct answer acceptance and scoring for two players.
 - Ten-round progression, final leaderboard and Home action.
+
+## Evidence artifacts
+
+Every run retains evidence for 14 days in the `wordrush-e2e-evidence` GitHub Actions artifact:
+
+- MP4 recordings for both host and guest browser sessions.
+- Named screenshots for host lobby, guest lobby, active round, final round submission and final leaderboard.
+- Host and guest Playwright trace ZIPs, including DOM snapshots and screenshots.
+- Playwright HTML report.
+
+Evidence is captured on successful and failed runs. The video and trace files are finalized when the browser contexts close.
