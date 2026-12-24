@@ -74,11 +74,11 @@ jobs:
       - name: Run multiplayer E2E
         working-directory: wordrush
         run: npm run test:e2e
-      - name: Upload Playwright report and traces
+      - name: Upload Playwright report, screenshots, videos and traces
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: wordrush-playwright-report
+          name: wordrush-e2e-evidence
           path: |
             wordrush/playwright-report/
             wordrush/test-results/
