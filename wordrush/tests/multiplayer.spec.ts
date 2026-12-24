@@ -107,19 +107,27 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       expect(preparedResult.status).toBe(200);
       expect(preparedResult.body.correct).toBe(false);
 
-      // Local dictionary fallback: MISAL is deliberately present in the server's local list.
-      if (answer1 !== 'MISAL' && !pack.some((x: any) => String(x.word).toUpperCase() === 'MISAL')) {
-        const localResult = await battleCall(host, 'guess', { guess: 'MISAL' });
-        expect(localResult.status).toBe(200);
-        expect(localResult.body.correct).toBe(false);
-      }
+      const packWords = new Set(pack.map((x: any) => String(x.word).toUpperCase()));
+      const bankRows = await adminRows(
+        `wr_word_bank?select=word`
+      );
+      const bankWords = new Set(bankRows.map((x: any) => String(x.word).toUpperCase()));
 
-      // API fallback: AARDVARK is intentionally absent from the curated local list and word pack.
-      if (answer1 !== 'AARDVARK' && !pack.some((x: any) => String(x.word).toUpperCase() === 'AARDVARK')) {
-        const apiResult = await battleCall(host, 'guess', { guess: 'AARDVARK' });
-        expect(apiResult.status).toBe(200);
-        expect(apiResult.body.correct).toBe(false);
-      }
+      // Local dictionary fallback: choose a server-bundled word absent from both database tiers.
+      const localCandidate = ['ZUNKA', 'PITLA', 'DHAPATE', 'BHAKRI', 'USAL', 'THEPLA']
+        .find(word => word !== answer1 && !packWords.has(word) && !bankWords.has(word));
+      expect(localCandidate, 'A local-only dictionary fixture must not exist in the word bank or room pack').toBeTruthy();
+      const localResult = await battleCall(host, 'guess', { guess: localCandidate });
+      expect(localResult.status).toBe(200);
+      expect(localResult.body.correct).toBe(false);
+
+      // API fallback: use a dictionary word absent from both local and database tiers.
+      const apiCandidate = ['AARDVARK', 'QUASAR', 'ZEALOUS', 'YONDER', 'YURT']
+        .find(word => word !== answer1 && !packWords.has(word) && !bankWords.has(word));
+      expect(apiCandidate, 'An API-only dictionary fixture must not exist in local or database dictionaries').toBeTruthy();
+      const apiResult = await battleCall(host, 'guess', { guess: apiCandidate });
+      expect(apiResult.status).toBe(200);
+      expect(apiResult.body.correct).toBe(false);
 
       // Invalid word should be rejected before a submission is recorded.
       const invalidResult = await battleCall(host, 'guess', { guess: 'ZZQXZ' });
