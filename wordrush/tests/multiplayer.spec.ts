@@ -38,12 +38,24 @@ async function battleCall(page: Page, action: string, extra: Record<string, unkn
 }
 
 async function typeAndSubmit(page: Page, word: string) {
-  // Multiplayer uses the same Wordle-style tile board as single-player.
-  // The hidden mobile input feeds letters into the board; Enter submits
-  // through the multiplayer server-side handler.
-  const input = page.locator('#mobileInput');
-  await input.fill(word);
-  await page.locator('#submitGuess').click();
+  // The hidden input is only a keyboard focus target. The game board is
+  // populated by keydown events, so fill() would bypass the real UI path.
+  await page.locator('#mobileInput').focus();
+  await page.keyboard.type(word);
+  await page.keyboard.press('Enter');
+}
+
+async function expectCorrectSubmission(roomId: string, roundNumber: number, playerId: string) {
+  const rounds = await adminRows(
+    `wr_rounds?room_id=eq.${encodeURIComponent(roomId)}&round_number=eq.${roundNumber}&select=id&limit=1`
+  );
+  if (!rounds?.[0]?.id) throw new Error(`Could not find round ${roundNumber}`);
+  await expect.poll(async () => {
+    const rows = await adminRows(
+      `wr_submissions?round_id=eq.${encodeURIComponent(rounds[0].id)}&player_id=eq.${encodeURIComponent(playerId)}&select=is_correct`
+    );
+    return rows.some((row: any) => row.is_correct === true);
+  }, { timeout: 15_000, message: `Player ${playerId} should have a correct submission for round ${roundNumber}` }).toBe(true);
 }
 
 async function waitForRound(page: Page, round: number) {
@@ -146,9 +158,13 @@ test.describe('WordRush multiplayer production-like E2E', () => {
         }
         const answer = await getRoundAnswer(roomId, round);
         await typeAndSubmit(host, answer);
-        await expect(host.locator('#message')).toContainText(/Correct!|points/i, { timeout: 10_000 });
         await typeAndSubmit(guest, answer);
-        await expect(guest.locator('#message')).toContainText(/Correct!|points/i, { timeout: 10_000 });
+        // Verify durable server-side outcomes; the UI message is intentionally
+        // replaced as soon as the round transitions to its leaderboard.
+        const hostPlayerId = (await sessionFor(host)).player_id;
+        const guestPlayerId = (await sessionFor(guest)).player_id;
+        await expectCorrectSubmission(roomId, round, hostPlayerId);
+        await expectCorrectSubmission(roomId, round, guestPlayerId);
       }
 
       await expect(host.locator('#battleFinished')).toBeVisible({ timeout: 35_000 });
