@@ -31,7 +31,10 @@ jobs:
       - name: Start isolated local Supabase
         run: |
           supabase start
-          supabase status -o env > /tmp/wordrush-supabase.env
+          eval "$(supabase status -o env)"
+          echo "API_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
       - name: Apply WordRush schema
         run: supabase db reset
       - name: Configure local app and Edge Function
@@ -39,7 +42,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          eval "$(supabase status -o env)"
           export SUPABASE_URL="$API_URL"
           export SUPABASE_ANON_KEY="$ANON_KEY"
           export SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
@@ -50,7 +52,7 @@ jobs:
           EOF
           sed -i "s|const API='https://nrerykjxhiamsisekfys.supabase.co/functions/v1/wordrush-battle';|const API='$SUPABASE_URL/functions/v1/wordrush-battle';|" index.html
           sed -i "s|const KEY='sb_publishable_iAp3tcO1I6b2b0W-9HccBw_B52dMZe2';|const KEY='$SUPABASE_ANON_KEY';|" index.html
-          supabase functions serve wordrush-battle --no-verify-jwt --env-file supabase/.env.local > /tmp/wordrush-functions.log 2>&1 &
+          (cd .. && supabase functions serve wordrush-battle --no-verify-jwt --env-file wordrush/supabase/.env.local) > /tmp/wordrush-functions.log 2>&1 &
           python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/wordrush-web.log 2>&1 &
           for i in $(seq 1 60); do
             if curl -fsS "$SUPABASE_URL/functions/v1/wordrush-battle" -X OPTIONS >/dev/null && curl -fsS http://127.0.0.1:4173/ >/dev/null; then break; fi
