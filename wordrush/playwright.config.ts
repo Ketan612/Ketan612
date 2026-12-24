@@ -2,6 +2,12 @@ import { defineConfig, devices } from '@playwright/test';
 
 const baseURL = process.env.WORDRUSH_E2E_BASE_URL;
 if (!baseURL) throw new Error('Set WORDRUSH_E2E_BASE_URL to the dedicated WordRush E2E environment URL.');
+if (baseURL.includes('scribble-word-game-ketan-soni.vercel.app')) {
+  throw new Error('E2E tests must not target the production WordRush site. Use a dedicated staging deployment.');
+}
+if (process.env.SUPABASE_URL?.includes('nrerykjxhiamsisekfys')) {
+  throw new Error('E2E tests must not target the production WordRush Supabase project. Use a dedicated staging project.');
+}
 
 export default defineConfig({
   testDir: './tests',
