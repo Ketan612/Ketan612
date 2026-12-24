@@ -38,6 +38,32 @@ async function battleCall(page: Page, action: string, extra: Record<string, unkn
   return result;
 }
 
+
+async function edgeRequest(payload: Record<string, unknown>) {
+  const response = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY! },
+    body: JSON.stringify(payload)
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+async function expectSchemaContract() {
+  const contracts = [
+    ['wr_rooms', 'id,room_code,host_player_id,genre,difficulty,status,total_rounds,current_round,created_at,started_at,completed_at'],
+    ['wr_players', 'id,room_id,display_name,token_hash,is_host,score,correct_count,average_response_ms,joined_at,last_seen_at'],
+    ['wr_rounds', 'id,room_id,round_number,answer,hint,started_at,ends_at,ended_at'],
+    ['wr_submissions', 'id,room_id,round_id,player_id,guess,is_correct,submission_order,points_awarded,response_ms,submitted_at'],
+    ['wr_room_word_packs', 'room_id,round_number,genre,difficulty,word,meaning,hint,familiarity_score,source,created_at'],
+    ['wr_used_words', 'genre,word,used_at'],
+    ['wr_word_bank', 'id,genre,difficulty,word,meaning,hint,familiarity_score,source,last_used_at,created_at']
+  ] as const;
+  for (const [table, columns] of contracts) {
+    const rows = await adminRows(`${table}?select=${columns}&limit=0`);
+    expect(rows, `${table} must be queryable with the columns used by the Edge Function`).toEqual([]);
+  }
+}
+
 async function typeAndSubmit(page: Page, word: string) {
   // The hidden input is only a keyboard focus target. The game board is
   // populated by keydown events, so fill() would bypass the real UI path.
@@ -218,5 +244,64 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       await guestContext.close();
       await hostContext.close();
     }
-  });
+  })
+
+  test('schema contract, 12-player room, session permissions and room lifecycle guards', async () => {
+    requiredEnv();
+    await expectSchemaContract();
+
+    const hostResult = await edgeRequest({ action: 'create', name: `Capacity Host ${Date.now()}`, genre: 'Random', difficulty: 'Normal' });
+    expect(hostResult.status).toBe(200);
+    const hostSession = hostResult.body.session;
+    expect(hostSession?.room_id).toBeTruthy();
+    const roomCode = String(hostSession.room_code);
+    const sessions: any[] = [hostSession];
+
+    try {
+      // Host plus eleven guests: this is a practical capacity regression check,
+      // not a claim of infinite capacity or a load/stress test.
+      for (let i = 1; i <= 11; i++) {
+        const joined = await edgeRequest({ action: 'join', code: roomCode, name: `Capacity Guest ${i}` });
+        expect(joined.status, `player ${i} should be allowed to join`).toBe(200);
+        sessions.push(joined.body.session);
+      }
+
+      const players = await adminRows(`wr_players?room_id=eq.${encodeURIComponent(hostSession.room_id)}&select=id,display_name,is_host`);
+      expect(players).toHaveLength(12);
+      expect(players.filter((player: any) => player.is_host)).toHaveLength(1);
+
+      const duplicate = await edgeRequest({ action: 'join', code: roomCode, name: 'Capacity Guest 1' });
+      expect(duplicate.status).toBe(400);
+      expect(String(duplicate.body.error)).toContain('already taken');
+
+      const guestStart = await edgeRequest({ action: 'start', session: sessions[1] });
+      expect(guestStart.status).toBe(400);
+      expect(String(guestStart.body.error)).toContain('Only the host');
+
+      const guestClose = await edgeRequest({ action: 'close', session: sessions[1] });
+      expect(guestClose.status).toBe(400);
+      expect(String(guestClose.body.error)).toContain('Only the host');
+
+      const tampered = { ...sessions[1], token: 'not-the-player-token' };
+      const invalidSession = await edgeRequest({ action: 'state', session: tampered });
+      expect(invalidSession.status).toBe(400);
+      expect(String(invalidSession.body.error)).toContain('session invalid');
+
+      const started = await edgeRequest({ action: 'start', session: hostSession });
+      expect(started.status).toBe(200);
+      expect(started.body.started).toBe(true);
+
+      const lateJoin = await edgeRequest({ action: 'join', code: roomCode, name: 'Late Arrival' });
+      expect(lateJoin.status).toBe(400);
+      expect(String(lateJoin.body.error)).toContain('already started');
+
+      const state = await edgeRequest({ action: 'state', session: hostSession });
+      expect(state.status).toBe(200);
+      expect(state.body.room.status).toBe('in_progress');
+      expect(state.body.players).toHaveLength(12);
+      expect(state.body.round.round_number).toBe(1);
+    } finally {
+      await edgeRequest({ action: 'close', session: hostSession }).catch(() => undefined);
+    }
+  });;
 });
