@@ -61,6 +61,10 @@ async function expectSchemaContract() {
   for (const [table, columns] of contracts) {
     const rows = await adminRows(`${table}?select=${columns}&limit=0`);
     expect(rows, `${table} must be queryable with the columns used by the Edge Function`).toEqual([]);
+    const publicRead = await fetch(`${SUPABASE_URL}/rest/v1/${table}?select=*&limit=0`, {
+      headers: { apikey: ANON_KEY!, Authorization: `Bearer ${ANON_KEY}` }
+    });
+    expect(publicRead.ok, `${table} must not be directly readable by anon; access stays behind the Edge Function`).toBe(false);
   }
 }
 
@@ -79,10 +83,20 @@ async function expectCorrectSubmission(roomId: string, roundNumber: number, play
   if (!rounds?.[0]?.id) throw new Error(`Could not find round ${roundNumber}`);
   await expect.poll(async () => {
     const rows = await adminRows(
-      `wr_submissions?round_id=eq.${encodeURIComponent(rounds[0].id)}&player_id=eq.${encodeURIComponent(playerId)}&select=is_correct`
+      `wr_submissions?round_id=eq.${encodeURIComponent(rounds[0].id)}&player_id=eq.${encodeURIComponent(playerId)}&select=is_correct,points_awarded`
     );
-    return rows.some((row: any) => row.is_correct === true);
-  }, { timeout: 15_000, message: `Player ${playerId} should have a correct submission for round ${roundNumber}` }).toBe(true);
+    return rows.find((row: any) => row.is_correct === true)?.points_awarded ?? null;
+  }, { timeout: 15_000, message: `Player ${playerId} should have a correct submission for round ${roundNumber}` }).toBeGreaterThan(0);
+}
+
+
+async function expectSubmissionPoints(roomId: string, roundNumber: number, playerId: string, expectedPoints: number) {
+  const rounds = await adminRows(`wr_rounds?room_id=eq.${encodeURIComponent(roomId)}&round_number=eq.${roundNumber}&select=id&limit=1`);
+  if (!rounds?.[0]?.id) throw new Error(`Could not find round ${roundNumber}`);
+  await expect.poll(async () => {
+    const rows = await adminRows(`wr_submissions?round_id=eq.${encodeURIComponent(rounds[0].id)}&player_id=eq.${encodeURIComponent(playerId)}&select=is_correct,points_awarded`);
+    return rows.find((row: any) => row.is_correct === true)?.points_awarded ?? null;
+  }, { timeout: 15_000, message: `Player ${playerId} should earn ${expectedPoints} points in round ${roundNumber}` }).toBe(expectedPoints);
 }
 
 async function expectIncorrectSubmission(roomId: string, roundNumber: number, playerId: string, guess: string) {
@@ -223,6 +237,9 @@ test.describe('WordRush multiplayer production-like E2E', () => {
         const guestPlayerId = (await sessionFor(guest)).player_id;
         await expectCorrectSubmission(roomId, round, hostPlayerId);
         await expectCorrectSubmission(roomId, round, guestPlayerId);
+        // The host submits first, so the scoring RPC should award 100 then 95.
+        await expectSubmissionPoints(roomId, round, hostPlayerId, 100);
+        await expectSubmissionPoints(roomId, round, guestPlayerId, 95);
         if (round === 10) {
           await host.screenshot({ path: 'test-results/screenshots/04-final-round-submitted.png', fullPage: true });
         }
