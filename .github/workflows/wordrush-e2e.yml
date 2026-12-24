@@ -1,6 +1,12 @@
 name: WordRush Playwright E2E
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "wordrush/**"
+      - "supabase/**"
+      - ".github/workflows/wordrush-e2e.yml"
   workflow_dispatch:
   pull_request:
     paths:
