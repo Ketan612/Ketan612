@@ -1,0 +1,41 @@
+name: WordRush Playwright E2E
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  multiplayer-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WORDRUSH_E2E_BASE_URL: ${{ secrets.WORDRUSH_E2E_BASE_URL }}
+      SUPABASE_URL: ${{ secrets.WORDRUSH_E2E_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.WORDRUSH_E2E_SUPABASE_SERVICE_ROLE_KEY }}
+      WORDRUSH_BATTLE_API_URL: ${{ secrets.WORDRUSH_E2E_BATTLE_API_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: wordrush
+        run: npm install
+      - name: Install Playwright browser
+        working-directory: wordrush
+        run: npx playwright install --with-deps chromium
+      - name: Run multiplayer E2E
+        working-directory: wordrush
+        run: npm run test:e2e
+      - name: Upload Playwright report and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wordrush-playwright-report
+          path: |
+            wordrush/playwright-report/
+            wordrush/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
