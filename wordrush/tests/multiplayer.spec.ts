@@ -69,7 +69,7 @@ test.describe('WordRush multiplayer production-like E2E', () => {
 
     try {
       await host.goto('/');
-      await host.locator('#battleLaunch').click();
+      await host.locator('#setupBattle').click();
       await host.locator('#battleName').fill(`E2E Host ${Date.now()}`);
       await host.locator('#battleOpenCreate').click();
       await host.locator('#battleGenre').selectOption('Random');
@@ -82,7 +82,7 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       expect(hostSession?.room_id).toBeTruthy();
 
       await guest.goto('/');
-      await guest.locator('#battleLaunch').click();
+      await guest.locator('#setupBattle').click();
       await guest.locator('#battleName').fill(`E2E Guest ${Date.now()}`);
       await guest.locator('#battleOpenJoin').click();
       await guest.locator('#battleCodeInput').fill(roomCode);
