@@ -1,4 +1,5 @@
-import { test, expect, Browser, Page } from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -75,8 +76,16 @@ test.describe('WordRush multiplayer production-like E2E', () => {
   test('two players complete a match and exercise prepared/local/API dictionary validation', async ({ browser }) => {
     requiredEnv();
 
-    const hostContext = await browser.newContext();
-    const guestContext = await browser.newContext();
+    mkdirSync('test-results/videos', { recursive: true });
+    mkdirSync('test-results/screenshots', { recursive: true });
+    const hostContext = await browser.newContext({
+      recordVideo: { dir: 'test-results/videos', size: { width: 1440, height: 900 } }
+    });
+    const guestContext = await browser.newContext({
+      recordVideo: { dir: 'test-results/videos', size: { width: 1440, height: 900 } }
+    });
+    await hostContext.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    await guestContext.tracing.start({ screenshots: true, snapshots: true, sources: true });
     const host = await hostContext.newPage();
     const guest = await guestContext.newPage();
     let hostSession: any = null;
@@ -90,6 +99,7 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       await host.locator('#battleDifficulty').selectOption('Normal');
       await host.locator('#battleCreate').click();
       await expect(host.locator('#battleLobby')).toBeVisible();
+      await host.screenshot({ path: 'test-results/screenshots/01-host-lobby.png', fullPage: true });
       await expect(host.locator('#battleCode')).not.toBeEmpty();
       const roomCode = (await host.locator('#battleCode').innerText()).trim();
       hostSession = await sessionFor(host);
@@ -102,11 +112,13 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       await guest.locator('#battleCodeInput').fill(roomCode);
       await guest.locator('#battleJoin').click();
       await expect(guest.locator('#battleLobby')).toBeVisible();
+      await guest.screenshot({ path: 'test-results/screenshots/02-guest-joined-lobby.png', fullPage: true });
 
       await host.locator('#battleStart').click();
       await expect(host.locator('#battleStart')).toBeEnabled();
       await waitForRound(host, 1);
       await waitForRound(guest, 1);
+      await host.screenshot({ path: 'test-results/screenshots/03-active-round.png', fullPage: true });
 
       const roomId = hostSession.room_id;
       const answer1 = await getRoundAnswer(roomId, 1);
@@ -165,9 +177,13 @@ test.describe('WordRush multiplayer production-like E2E', () => {
         const guestPlayerId = (await sessionFor(guest)).player_id;
         await expectCorrectSubmission(roomId, round, hostPlayerId);
         await expectCorrectSubmission(roomId, round, guestPlayerId);
+        if (round === 10) {
+          await host.screenshot({ path: 'test-results/screenshots/04-final-round-submitted.png', fullPage: true });
+        }
       }
 
       await expect(host.locator('#battleFinished')).toBeVisible({ timeout: 35_000 });
+      await host.screenshot({ path: 'test-results/screenshots/05-final-leaderboard.png', fullPage: true });
       await expect(host.locator('#battleFinalBoard')).toContainText(/E2E Host/);
       await expect(host.locator('#battleFinalBoard')).toContainText(/E2E Guest/);
       await host.locator('#battleAgain').click();
@@ -177,6 +193,9 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       if (hostSession && host) {
         try { await battleCall(host, 'close'); } catch { /* room may already be closed by Home */ }
       }
+      // Stop traces before closing contexts; closing also finalizes both MP4 recordings.
+      try { await hostContext.tracing.stop({ path: 'test-results/wordrush-host-trace.zip' }); } catch { /* preserve primary test result */ }
+      try { await guestContext.tracing.stop({ path: 'test-results/wordrush-guest-trace.zip' }); } catch { /* preserve primary test result */ }
       await guestContext.close();
       await hostContext.close();
     }
