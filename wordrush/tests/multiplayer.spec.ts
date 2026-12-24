@@ -26,14 +26,14 @@ async function sessionFor(page: Page) {
 
 async function battleCall(page: Page, action: string, extra: Record<string, unknown> = {}) {
   const session = await sessionFor(page);
-  const result = await page.evaluate(async ({ api, session, action, extra }) => {
+  const result = await page.evaluate(async ({ api, session, action, extra, anonKey }) => {
     const response = await fetch(api, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', apikey: ANON_KEY! },
+      headers: { 'Content-Type': 'application/json', apikey: anonKey },
       body: JSON.stringify({ action, session, ...extra })
     });
     return { status: response.status, body: await response.json() };
-  }, { api: API_URL, session, action, extra });
+  }, { api: API_URL, session, action, extra, anonKey: ANON_KEY });
   return result;
 }
 
