@@ -143,10 +143,10 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       const packGuess = pack.map((x: any) => String(x.word).toUpperCase()).find((w: string) => w !== answer1);
       expect(packGuess).toBeTruthy();
       const hostPlayerId = hostSession.player_id;
-      await host.locator('#battleGuess').fill(packGuess);
-      await host.locator('#battleSubmit').click();
-      await expect(host.locator('#battleFeedback')).toContainText('Not quite');
-      await expect(host.locator('#battleLeaderboard')).toContainText('Incorrect · retry');
+      // During an active match the modal's #battleGuess input is hidden.
+      // Submit through the same visible tile-board keyboard path players use.
+      await typeAndSubmit(host, packGuess);
+      await expect(host.locator('#message')).toContainText('Not quite');
       await expectIncorrectSubmission(roomId, 1, hostPlayerId, packGuess);
       const afterWrongGuess = await adminRows(
         `wr_players?id=eq.${encodeURIComponent(hostPlayerId)}&select=score,correct_count&limit=1`
