@@ -9,7 +9,7 @@ const API_URL = process.env.WORDRUSH_BATTLE_API_URL ||
 function requiredEnv() {
   for (const [name, value] of Object.entries({
     SUPABASE_URL, SUPABASE_ANON_KEY: ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, WORDRUSH_BATTLE_API_URL: API_URL
-  })) if (!value) throw new Error(`Missing ${name}; configure E2E secrets for a dedicated test project.`);
+  })) if (!value) throw new Error(`Missing ${name}; configure the ephemeral local Supabase E2E environment.`);
 }
 
 async function adminRows(path: string) {
