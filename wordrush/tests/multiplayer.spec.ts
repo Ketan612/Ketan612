@@ -1,0 +1,157 @@
+import { test, expect, Browser, Page } from '@playwright/test';
+
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const API_URL = process.env.WORDRUSH_BATTLE_API_URL ||
+  (SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/wordrush-battle` : '');
+
+function requiredEnv() {
+  for (const [name, value] of Object.entries({
+    SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, WORDRUSH_BATTLE_API_URL: API_URL
+  })) if (!value) throw new Error(`Missing ${name}; configure E2E secrets for a dedicated test project.`);
+}
+
+async function adminRows(path: string) {
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    headers: { apikey: SERVICE_KEY!, Authorization: `Bearer ${SERVICE_KEY}` }
+  });
+  if (!response.ok) throw new Error(`Supabase test read failed (${response.status}): ${await response.text()}`);
+  return response.json();
+}
+
+async function sessionFor(page: Page) {
+  return page.evaluate(() => JSON.parse(localStorage.getItem('wordrush_battle_session') || 'null'));
+}
+
+async function battleCall(page: Page, action: string, extra: Record<string, unknown> = {}) {
+  const session = await sessionFor(page);
+  const result = await page.evaluate(async ({ api, session, action, extra }) => {
+    const response = await fetch(api, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: 'sb_publishable_iAp3tcO1I6b2b0W-9HccBw_B52dMZe2' },
+      body: JSON.stringify({ action, session, ...extra })
+    });
+    return { status: response.status, body: await response.json() };
+  }, { api: API_URL, session, action, extra });
+  return result;
+}
+
+async function typeAndSubmit(page: Page, word: string) {
+  const input = page.locator('#mobileInput');
+  await input.focus();
+  await page.keyboard.type(word, { delay: 35 });
+  await page.locator('#submitGuess').click();
+}
+
+async function waitForRound(page: Page, round: number) {
+  await expect(page.locator('#battleHud')).toBeVisible();
+  await expect(page.locator('#battleHudRound')).toContainText(`ROUND ${round} OF 10`, { timeout: 25_000 });
+}
+
+async function getRoundAnswer(roomId: string, roundNumber: number) {
+  const rows = await adminRows(
+    `wr_rounds?room_id=eq.${encodeURIComponent(roomId)}&round_number=eq.${roundNumber}&select=answer&limit=1`
+  );
+  if (!rows?.[0]?.answer) throw new Error(`Could not read test answer for round ${roundNumber}`);
+  return String(rows[0].answer).toUpperCase();
+}
+
+test.describe('WordRush multiplayer production-like E2E', () => {
+  test('two players complete a match and exercise prepared/local/API dictionary validation', async ({ browser }) => {
+    requiredEnv();
+
+    const hostContext = await browser.newContext();
+    const guestContext = await browser.newContext();
+    const host = await hostContext.newPage();
+    const guest = await guestContext.newPage();
+    let hostSession: any = null;
+
+    try {
+      await host.goto('/');
+      await host.locator('#battleLaunch').click();
+      await host.locator('#battleName').fill(`E2E Host ${Date.now()}`);
+      await host.locator('#battleOpenCreate').click();
+      await host.locator('#battleGenre').selectOption('Random');
+      await host.locator('#battleDifficulty').selectOption('Normal');
+      await host.locator('#battleCreate').click();
+      await expect(host.locator('#battleLobby')).toBeVisible();
+      await expect(host.locator('#battleCode')).not.toBeEmpty();
+      const roomCode = (await host.locator('#battleCode').innerText()).trim();
+      hostSession = await sessionFor(host);
+      expect(hostSession?.room_id).toBeTruthy();
+
+      await guest.goto('/');
+      await guest.locator('#battleLaunch').click();
+      await guest.locator('#battleName').fill(`E2E Guest ${Date.now()}`);
+      await guest.locator('#battleOpenJoin').click();
+      await guest.locator('#battleCodeInput').fill(roomCode);
+      await guest.locator('#battleJoin').click();
+      await expect(guest.locator('#battleLobby')).toBeVisible();
+
+      await host.locator('#battleStart').click();
+      await expect(host.locator('#battleStart')).toBeEnabled();
+      await waitForRound(host, 1);
+      await waitForRound(guest, 1);
+
+      const roomId = hostSession.room_id;
+      const answer1 = await getRoundAnswer(roomId, 1);
+      const pack = await adminRows(
+        `wr_room_word_packs?room_id=eq.${encodeURIComponent(roomId)}&select=word&order=round_number.asc`
+      );
+      expect(pack).toHaveLength(10);
+
+      // Prepared word pack: a different round's answer is valid, but is not this round's answer.
+      const packGuess = pack.map((x: any) => String(x.word).toUpperCase()).find((w: string) => w !== answer1);
+      expect(packGuess).toBeTruthy();
+      const preparedResult = await battleCall(host, 'guess', { guess: packGuess });
+      expect(preparedResult.status).toBe(200);
+      expect(preparedResult.body.correct).toBe(false);
+
+      // Local dictionary fallback: MISAL is deliberately present in the server's local list.
+      if (answer1 !== 'MISAL' && !pack.some((x: any) => String(x.word).toUpperCase() === 'MISAL')) {
+        const localResult = await battleCall(host, 'guess', { guess: 'MISAL' });
+        expect(localResult.status).toBe(200);
+        expect(localResult.body.correct).toBe(false);
+      }
+
+      // API fallback: AARDVARK is intentionally absent from the curated local list and word pack.
+      if (answer1 !== 'AARDVARK' && !pack.some((x: any) => String(x.word).toUpperCase() === 'AARDVARK')) {
+        const apiResult = await battleCall(host, 'guess', { guess: 'AARDVARK' });
+        expect(apiResult.status).toBe(200);
+        expect(apiResult.body.correct).toBe(false);
+      }
+
+      // Invalid word should be rejected before a submission is recorded.
+      const invalidResult = await battleCall(host, 'guess', { guess: 'ZZQXZ' });
+      expect(invalidResult.status).toBe(400);
+      expect(String(invalidResult.body.error)).toContain('Not a valid dictionary word');
+
+      // Complete all ten rounds with both players. Answers are read only by the test runner
+      // using the isolated test project's service key; players never receive them from the app.
+      for (let round = 1; round <= 10; round++) {
+        if (round > 1) {
+          await waitForRound(host, round);
+          await waitForRound(guest, round);
+        }
+        const answer = await getRoundAnswer(roomId, round);
+        await typeAndSubmit(host, answer);
+        await expect(host.locator('#message')).toContainText(/Correct!|points/i, { timeout: 10_000 });
+        await typeAndSubmit(guest, answer);
+        await expect(guest.locator('#message')).toContainText(/Correct!|points/i, { timeout: 10_000 });
+      }
+
+      await expect(host.locator('#battleFinished')).toBeVisible({ timeout: 35_000 });
+      await expect(host.locator('#battleFinalBoard')).toContainText(/E2E Host/);
+      await expect(host.locator('#battleFinalBoard')).toContainText(/E2E Guest/);
+      await host.locator('#battleAgain').click();
+      await expect(host.locator('#battleHome')).toBeVisible();
+    } finally {
+      // Best-effort cleanup through the normal host action; no direct destructive SQL is used.
+      if (hostSession && host) {
+        try { await battleCall(host, 'close'); } catch { /* room may already be closed by Home */ }
+      }
+      await guestContext.close();
+      await hostContext.close();
+    }
+  });
+});
