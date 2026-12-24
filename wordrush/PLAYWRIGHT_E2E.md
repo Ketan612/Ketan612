@@ -26,7 +26,7 @@ Read the generated `API_URL`, `ANON_KEY` and `SERVICE_ROLE_KEY` values. In a sec
 
 ```bash
 cd wordrush
-npm ci
+npm install
 mkdir -p supabase
 cat > supabase/.env.local <<EOF
 SUPABASE_URL=<local API_URL>
@@ -45,7 +45,7 @@ Set `WORDRUSH_E2E_BASE_URL=http://127.0.0.1:4173`, `SUPABASE_URL=<local API_URL>
 
 ```bash
 cd wordrush
-npm ci
+npm install
 npx playwright install chromium
 npm run test:e2e
 ```
