@@ -38,10 +38,10 @@ async function battleCall(page: Page, action: string, extra: Record<string, unkn
 }
 
 async function typeAndSubmit(page: Page, word: string) {
-  const input = page.locator('#mobileInput');
-  await input.focus();
-  await page.keyboard.type(word, { delay: 35 });
-  await page.locator('#submitGuess').click();
+  const input = page.locator('#battleGuess');
+  await expect(input).toBeVisible();
+  await input.fill(word);
+  await page.locator('#battleSubmit').click();
 }
 
 async function waitForRound(page: Page, round: number) {
@@ -144,9 +144,9 @@ test.describe('WordRush multiplayer production-like E2E', () => {
         }
         const answer = await getRoundAnswer(roomId, round);
         await typeAndSubmit(host, answer);
-        await expect(host.locator('#message')).toContainText(/Correct!|points/i, { timeout: 10_000 });
+        await expect(host.locator('#battleFeedback')).toContainText(/Correct!|points/i, { timeout: 10_000 });
         await typeAndSubmit(guest, answer);
-        await expect(guest.locator('#message')).toContainText(/Correct!|points/i, { timeout: 10_000 });
+        await expect(guest.locator('#battleFeedback')).toContainText(/Correct!|points/i, { timeout: 10_000 });
       }
 
       await expect(host.locator('#battleFinished')).toBeVisible({ timeout: 35_000 });
