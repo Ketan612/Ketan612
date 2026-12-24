@@ -84,8 +84,6 @@ test.describe('WordRush multiplayer production-like E2E', () => {
     const guestContext = await browser.newContext({
       recordVideo: { dir: 'test-results/videos', size: { width: 1440, height: 900 } }
     });
-    await hostContext.tracing.start({ screenshots: true, snapshots: true, sources: true });
-    await guestContext.tracing.start({ screenshots: true, snapshots: true, sources: true });
     const host = await hostContext.newPage();
     const guest = await guestContext.newPage();
     let hostSession: any = null;
@@ -193,9 +191,8 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       if (hostSession && host) {
         try { await battleCall(host, 'close'); } catch { /* room may already be closed by Home */ }
       }
-      // Stop traces before closing contexts; closing also finalizes both MP4 recordings.
-      try { await hostContext.tracing.stop({ path: 'test-results/wordrush-host-trace.zip' }); } catch { /* preserve primary test result */ }
-      try { await guestContext.tracing.stop({ path: 'test-results/wordrush-guest-trace.zip' }); } catch { /* preserve primary test result */ }
+      // Playwright's built-in trace: 'on' records the test and its retries.
+      // Closing contexts finalizes both MP4 recordings.
       await guestContext.close();
       await hostContext.close();
     }
