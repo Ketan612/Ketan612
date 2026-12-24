@@ -166,7 +166,7 @@ test.describe('WordRush multiplayer production-like E2E', () => {
 
       // Submit a real, dictionary-valid but incorrect guess through the UI.
       // It must be visible as an incorrect retry, persist server-side, and award no points.
-      const packGuess = pack.map((x: any) => String(x.word).toUpperCase()).find((w: string) => w !== answer1);
+      const packGuess = pack.map((x: any) => String(x.word).toUpperCase()).find((w: string) => w !== answer1 && w.length === answer1.length);
       expect(packGuess).toBeTruthy();
       const hostPlayerId = hostSession.player_id;
       // During an active match the modal's #battleGuess input is hidden.
@@ -250,7 +250,7 @@ test.describe('WordRush multiplayer production-like E2E', () => {
     requiredEnv();
     await expectSchemaContract();
 
-    const hostResult = await edgeRequest({ action: 'create', name: `Capacity Host ${Date.now()}`, genre: 'Random', difficulty: 'Normal' });
+    const hostResult = await edgeRequest({ action: 'create', name: `CapHost${Date.now().toString().slice(-10)}`, genre: 'Random', difficulty: 'Normal' });
     expect(hostResult.status).toBe(200);
     const hostSession = hostResult.body.session;
     expect(hostSession?.room_id).toBeTruthy();
@@ -303,5 +303,5 @@ test.describe('WordRush multiplayer production-like E2E', () => {
     } finally {
       await edgeRequest({ action: 'close', session: hostSession }).catch(() => undefined);
     }
-  });;
+  });
 });
