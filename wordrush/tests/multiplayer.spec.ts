@@ -51,7 +51,7 @@ async function edgeRequest(payload: Record<string, unknown>) {
 async function expectSchemaContract() {
   const contracts = [
     ['wr_rooms', 'id,room_code,host_player_id,genre,difficulty,status,total_rounds,current_round,created_at,started_at,completed_at'],
-    ['wr_players', 'id,room_id,display_name,token_hash,is_host,score,correct_count,average_response_ms,joined_at,last_seen_at'],
+    ['wr_players', 'id,room_id,display_name,token_hash,is_host,status,exited_at,score,correct_count,average_response_ms,joined_at,last_seen_at'],
     ['wr_rounds', 'id,room_id,round_number,answer,hint,started_at,ends_at,ended_at'],
     ['wr_submissions', 'id,room_id,round_id,player_id,guess,is_correct,submission_order,points_awarded,response_ms,submitted_at'],
     ['wr_room_word_packs', 'room_id,round_number,genre,difficulty,word,meaning,hint,familiarity_score,source,created_at'],
@@ -328,6 +328,43 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       expect(state.body.room.status).toBe('in_progress');
       expect(state.body.players).toHaveLength(12);
       expect(state.body.round.round_number).toBe(1);
+
+      // A player who leaves is retained as exited, cannot submit more guesses,
+      // and no longer blocks the remaining active players from advancing.
+      const exitedSession = sessions[1];
+      const leave = await edgeRequest({ action: 'leave', session: exitedSession });
+      expect(leave.status).toBe(200);
+      expect(leave.body.left).toBe(true);
+      const exitedRows = await adminRows(
+        `wr_players?id=eq.${encodeURIComponent(exitedSession.player_id)}&select=status,exited_at,is_host&limit=1`
+      );
+      expect(exitedRows[0]?.status).toBe('exited');
+      expect(exitedRows[0]?.exited_at).toBeTruthy();
+      expect(exitedRows[0]?.is_host).toBe(false);
+
+      const exitedGuess = await edgeRequest({ action: 'guess', session: exitedSession, guess: roundRows[0].answer });
+      expect(exitedGuess.status).toBe(403);
+      expect(String(exitedGuess.body.error)).toContain('exited this match');
+
+      const activeSessions = sessions.filter((_, index) => index !== 1);
+      const activeAnswers = await Promise.all(activeSessions.map(session =>
+        edgeRequest({ action: 'guess', session, guess: roundRows[0].answer })
+      ));
+      expect(activeAnswers.every(result => result.status === 200 && result.body.correct === true),
+        'all active players should still be able to submit after a player exits').toBe(true);
+
+      // State evaluation closes the round once every remaining active player is solved.
+      const afterExitState = await edgeRequest({ action: 'state', session: hostSession });
+      expect(afterExitState.status).toBe(200);
+      expect(afterExitState.body.players.find((player: any) => player.id === exitedSession.player_id)?.status).toBe('exited');
+      expect(afterExitState.body.leaderboard.some((player: any) => player.id === exitedSession.player_id && player.status === 'exited')).toBe(true);
+      const nextRound = await edgeRequest({ action: 'next', session: hostSession });
+      expect(nextRound.status).toBe(200);
+      expect(nextRound.body.started).toBe(true);
+      const roundTwoState = await edgeRequest({ action: 'state', session: hostSession });
+      expect(roundTwoState.body.round.round_number).toBe(2);
+      expect(roundTwoState.body.players.filter((player: any) => player.status === 'active')).toHaveLength(11);
+      expect(roundTwoState.body.players.find((player: any) => player.id === exitedSession.player_id)?.status).toBe('exited');
     } finally {
       await edgeRequest({ action: 'close', session: hostSession }).catch(() => undefined);
     }
