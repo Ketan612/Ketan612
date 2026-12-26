@@ -169,6 +169,23 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       await expect(host.locator('#battleStart')).toBeEnabled();
       await waitForRound(host, 1);
       await waitForRound(guest, 1);
+      // Both browsers must render one shared server deadline, and the visible
+      // countdown must tick locally rather than jump only on 15-second refreshes.
+      const readTimer = async (page: Page) => page.locator('#timer').innerText().then(value => {
+        const [minutes, seconds] = value.trim().split(':').map(Number);
+        return minutes * 60 + seconds;
+      });
+      const initialTimers = await Promise.all([readTimer(host), readTimer(guest)]);
+      expect(Math.abs(initialTimers[0] - initialTimers[1]), 'host and guest countdowns should be synchronized').toBeLessThanOrEqual(1);
+      await expect.poll(async () => {
+        const [hostTime, guestTime] = await Promise.all([readTimer(host), readTimer(guest)]);
+        return Math.abs(hostTime - guestTime);
+      }, { timeout: 3_000 }).toBeLessThanOrEqual(1);
+      await host.waitForTimeout(1_200);
+      const tickingTimers = await Promise.all([readTimer(host), readTimer(guest)]);
+      expect(tickingTimers[0], 'host timer should decrease continuously').toBeLessThan(initialTimers[0]);
+      expect(tickingTimers[1], 'guest timer should decrease continuously').toBeLessThan(initialTimers[1]);
+      expect(Math.abs(tickingTimers[0] - tickingTimers[1]), 'host and guest should remain within one second').toBeLessThanOrEqual(1);
       await host.screenshot({ path: 'test-results/screenshots/03-active-round.png', fullPage: true });
 
       const roomId = hostSession.room_id;
