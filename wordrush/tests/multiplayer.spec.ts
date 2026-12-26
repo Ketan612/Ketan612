@@ -331,6 +331,7 @@ test.describe('WordRush multiplayer production-like E2E', () => {
 
       // A player who leaves is retained as exited, cannot submit more guesses,
       // and no longer blocks the remaining active players from advancing.
+      const currentAnswer = await getRoundAnswer(hostSession.room_id, 1);
       const exitedSession = sessions[1];
       const leave = await edgeRequest({ action: 'leave', session: exitedSession });
       expect(leave.status).toBe(200);
@@ -342,13 +343,13 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       expect(exitedRows[0]?.exited_at).toBeTruthy();
       expect(exitedRows[0]?.is_host).toBe(false);
 
-      const exitedGuess = await edgeRequest({ action: 'guess', session: exitedSession, guess: roundRows[0].answer });
+      const exitedGuess = await edgeRequest({ action: 'guess', session: exitedSession, guess: currentAnswer });
       expect(exitedGuess.status).toBe(403);
       expect(String(exitedGuess.body.error)).toContain('exited this match');
 
       const activeSessions = sessions.filter((_, index) => index !== 1);
       const activeAnswers = await Promise.all(activeSessions.map(session =>
-        edgeRequest({ action: 'guess', session, guess: roundRows[0].answer })
+        edgeRequest({ action: 'guess', session, guess: currentAnswer })
       ));
       expect(activeAnswers.every(result => result.status === 200 && result.body.correct === true),
         'all active players should still be able to submit after a player exits').toBe(true);
