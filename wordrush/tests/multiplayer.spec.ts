@@ -51,7 +51,7 @@ async function edgeRequest(payload: Record<string, unknown>) {
 async function expectSchemaContract() {
   const contracts = [
     ['wr_rooms', 'id,room_code,host_player_id,genre,difficulty,status,total_rounds,current_round,created_at,started_at,completed_at'],
-    ['wr_players', 'id,room_id,display_name,token_hash,is_host,score,correct_count,average_response_ms,joined_at,last_seen_at'],
+    ['wr_players', 'id,room_id,display_name,token_hash,is_host,status,exited_at,score,correct_count,average_response_ms,joined_at,last_seen_at'],
     ['wr_rounds', 'id,room_id,round_number,answer,hint,started_at,ends_at,ended_at'],
     ['wr_submissions', 'id,room_id,round_id,player_id,guess,is_correct,submission_order,points_awarded,response_ms,submitted_at'],
     ['wr_room_word_packs', 'room_id,round_number,genre,difficulty,word,meaning,hint,familiarity_score,source,created_at'],
@@ -169,6 +169,23 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       await expect(host.locator('#battleStart')).toBeEnabled();
       await waitForRound(host, 1);
       await waitForRound(guest, 1);
+      // Both browsers must render one shared server deadline, and the visible
+      // countdown must tick locally rather than jump only on 15-second refreshes.
+      const readTimer = async (page: Page) => page.locator('#timer').innerText().then(value => {
+        const [minutes, seconds] = value.trim().split(':').map(Number);
+        return minutes * 60 + seconds;
+      });
+      const initialTimers = await Promise.all([readTimer(host), readTimer(guest)]);
+      expect(Math.abs(initialTimers[0] - initialTimers[1]), 'host and guest countdowns should be synchronized').toBeLessThanOrEqual(1);
+      await expect.poll(async () => {
+        const [hostTime, guestTime] = await Promise.all([readTimer(host), readTimer(guest)]);
+        return Math.abs(hostTime - guestTime);
+      }, { timeout: 3_000 }).toBeLessThanOrEqual(1);
+      await host.waitForTimeout(1_200);
+      const tickingTimers = await Promise.all([readTimer(host), readTimer(guest)]);
+      expect(tickingTimers[0], 'host timer should decrease continuously').toBeLessThan(initialTimers[0]);
+      expect(tickingTimers[1], 'guest timer should decrease continuously').toBeLessThan(initialTimers[1]);
+      expect(Math.abs(tickingTimers[0] - tickingTimers[1]), 'host and guest should remain within one second').toBeLessThanOrEqual(1);
       await host.screenshot({ path: 'test-results/screenshots/03-active-round.png', fullPage: true });
 
       const roomId = hostSession.room_id;
@@ -200,14 +217,8 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       );
       const bankWords = new Set(bankRows.map((x: any) => String(x.word).toUpperCase()));
 
-      // Local dictionary fallback: choose a server-bundled word absent from both database tiers.
-      const localCandidate = ['PAVBHAJI', 'PONGAL', 'APPAM', 'PUTTU', 'MODAK', 'FARSAN', 'KULFI', 'RASAM', 'SABZI', 'LASSI', 'PANEER', 'DHOKLA']
-        .find(word => word !== answer1 && !packWords.has(word) && !bankWords.has(word));
-      expect(localCandidate, 'A local-only dictionary fixture must not exist in the word bank or room pack').toBeTruthy();
-      const localResult = await battleCall(host, 'guess', { guess: localCandidate });
-      expect(localResult.status).toBe(200);
-      expect(localResult.body.correct).toBe(false);
-
+      // Validation intentionally has no separate bundled-local fallback:
+      // every guess races the room pack, word bank, and external Dictionary API.
       // API fallback: use a dictionary word absent from both local and database tiers.
       const apiCandidate = ['AARDVARK', 'QUASAR', 'ZEALOUS', 'YONDER', 'YURT', 'FJORD', 'QUIVER', 'ZEPHYR', 'ABACUS', 'CAVORT', 'WIZARD', 'JOVIAL']
         .find(word => word !== answer1 && !packWords.has(word) && !bankWords.has(word));
@@ -317,6 +328,44 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       expect(state.body.room.status).toBe('in_progress');
       expect(state.body.players).toHaveLength(12);
       expect(state.body.round.round_number).toBe(1);
+
+      // A player who leaves is retained as exited, cannot submit more guesses,
+      // and no longer blocks the remaining active players from advancing.
+      const currentAnswer = await getRoundAnswer(hostSession.room_id, 1);
+      const exitedSession = sessions[1];
+      const leave = await edgeRequest({ action: 'leave', session: exitedSession });
+      expect(leave.status).toBe(200);
+      expect(leave.body.left).toBe(true);
+      const exitedRows = await adminRows(
+        `wr_players?id=eq.${encodeURIComponent(exitedSession.player_id)}&select=status,exited_at,is_host&limit=1`
+      );
+      expect(exitedRows[0]?.status).toBe('exited');
+      expect(exitedRows[0]?.exited_at).toBeTruthy();
+      expect(exitedRows[0]?.is_host).toBe(false);
+
+      const exitedGuess = await edgeRequest({ action: 'guess', session: exitedSession, guess: currentAnswer });
+      expect(exitedGuess.status).toBe(403);
+      expect(String(exitedGuess.body.error)).toContain('exited this match');
+
+      const activeSessions = sessions.filter((_, index) => index !== 1);
+      const activeAnswers = await Promise.all(activeSessions.map(session =>
+        edgeRequest({ action: 'guess', session, guess: currentAnswer })
+      ));
+      expect(activeAnswers.every(result => result.status === 200 && result.body.correct === true),
+        'all active players should still be able to submit after a player exits').toBe(true);
+
+      // State evaluation closes the round once every remaining active player is solved.
+      const afterExitState = await edgeRequest({ action: 'state', session: hostSession });
+      expect(afterExitState.status).toBe(200);
+      expect(afterExitState.body.players.find((player: any) => player.id === exitedSession.player_id)?.status).toBe('exited');
+      expect(afterExitState.body.leaderboard.some((player: any) => player.id === exitedSession.player_id && player.status === 'exited')).toBe(true);
+      const nextRound = await edgeRequest({ action: 'next', session: hostSession });
+      expect(nextRound.status).toBe(200);
+      expect(nextRound.body.started).toBe(true);
+      const roundTwoState = await edgeRequest({ action: 'state', session: hostSession });
+      expect(roundTwoState.body.round.round_number).toBe(2);
+      expect(roundTwoState.body.players.filter((player: any) => player.status === 'active')).toHaveLength(11);
+      expect(roundTwoState.body.players.find((player: any) => player.id === exitedSession.player_id)?.status).toBe('exited');
     } finally {
       await edgeRequest({ action: 'close', session: hostSession }).catch(() => undefined);
     }
