@@ -1045,26 +1045,58 @@ const localFallbackWords=new Set(("ABOUT ABOVE ACTOR AFTER AGAIN AIRPORT ALBUM A
 const validateMultiplayerGuess=async(db:any,roomId:string,word:string):Promise<"valid"|"invalid"|"unavailable">=>{
   const key=word.toUpperCase();
   if(localFallbackWords.has(key))return "valid";
-  const cached=guessDictionaryCache.get(key);
-  if(cached&&cached.expires>Date.now())return cached.valid?"valid":"invalid";
-  // The prepared room pack and shared dictionary are independent lookups.
-  // Run them together; only contact the external dictionary if neither knows the word.
-  const [packResult,bankResult]=await Promise.all([
-    db.from("wr_room_word_packs").select("word").eq("room_id",roomId).ilike("word",key).limit(1),
-    db.from("wr_word_bank").select("word").ilike("word",key).limit(1)
-  ]);
-  if(packResult.error)throw packResult.error;
-  if(bankResult.error)throw bankResult.error;
-  if(packResult.data?.length||bankResult.data?.length)return "valid";
-  try{
-    const response=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(key),{headers:{Accept:"application/json"},signal:AbortSignal.timeout(3500)});
-    if(response.status===404){guessDictionaryCache.set(key,{valid:false,expires:Date.now()+30*60*1000});return "invalid";}
-    if(!response.ok)return "unavailable";
-    const entries=await response.json();
-    const valid=Array.isArray(entries)&&entries.some((entry:any)=>(entry.meanings||[]).some((meaning:any)=>(meaning.definitions||[]).some((definition:any)=>String(definition.definition||"").trim())));
-    guessDictionaryCache.set(key,{valid,expires:Date.now()+6*60*60*1000});
-    return valid?"valid":"invalid";
-  }catch{return "unavailable";}
+  // Race all three independent sources. The first positive match wins;
+  // unresolved lookups are cancelled where the client supports AbortSignal.
+  const controllers=[new AbortController(),new AbortController(),new AbortController()];
+  const [packController,bankController,apiController]=controllers;
+  const checks:Promise<"valid"|"invalid"|"unavailable">[]=[
+    (async()=>{
+      try{
+        const {data,error}=await db.from("wr_room_word_packs").select("word").eq("room_id",roomId).ilike("word",key).limit(1).abortSignal(packController.signal);
+        if(error)throw error;
+        return data?.length?"valid":"invalid";
+      }catch{return "unavailable";}
+    })(),
+    (async()=>{
+      try{
+        const {data,error}=await db.from("wr_word_bank").select("word").ilike("word",key).limit(1).abortSignal(bankController.signal);
+        if(error)throw error;
+        return data?.length?"valid":"invalid";
+      }catch{return "unavailable";}
+    })(),
+    (async()=>{
+      try{
+        const response=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(key),{headers:{Accept:"application/json"},signal:AbortSignal.any([apiController.signal,AbortSignal.timeout(3500)])});
+        if(response.status===404)return "invalid";
+        if(!response.ok)return "unavailable";
+        const entries=await response.json();
+        return Array.isArray(entries)&&entries.some((entry:any)=>(entry.meanings||[]).some((meaning:any)=>(meaning.definitions||[]).some((definition:any)=>String(definition.definition||"").trim())))?"valid":"invalid";
+      }catch{return "unavailable";}
+    })()
+  ];
+  return await new Promise(resolve=>{
+    let pending=checks.length,hasUnavailable=false,finished=false;
+    const finish=(status:"valid"|"invalid"|"unavailable")=>{
+      if(finished)return;
+      finished=true;
+      if(status==="valid")for(const controller of controllers)controller.abort();
+      resolve(status);
+    };
+    for(const check of checks){
+      check.then(status=>{
+        if(finished)return;
+        if(status==="valid"){finish("valid");return;}
+        if(status==="unavailable")hasUnavailable=true;
+        pending--;
+        if(pending===0)finish(hasUnavailable?"unavailable":"invalid");
+      }).catch(()=>{
+        if(finished)return;
+        hasUnavailable=true;
+        pending--;
+        if(pending===0)finish("unavailable");
+      });
+    }
+  });
 };
 if(action==="guess"){const guess=String(b.guess||"").trim().toUpperCase();if(!/^[A-Z]{3,14}$/.test(guess))return json({error:"Enter a valid word using 3–14 letters."},400);const [roundResult,wordStatus]=await Promise.all([db.from("wr_rounds").select("id,answer").eq("room_id",room.id).eq("round_number",room.current_round).single(),validateMultiplayerGuess(db,room.id,guess)]);const {data:round,error}=roundResult;if(error||!round)throw new Error("Round not active");if(wordStatus==="invalid")return json({error:"Not a valid dictionary word. Try another word."},400);if(wordStatus==="unavailable")return json({error:"Dictionary service is temporarily unavailable. Please try again."},503);const answer=String(round.answer||"").toUpperCase();const feedback=Array(guess.length).fill("absent");const remaining:Record<string,number>={};for(let i=0;i<answer.length;i++){if(guess[i]===answer[i])feedback[i]="correct";else remaining[answer[i]]=(remaining[answer[i]]||0)+1;}for(let i=0;i<guess.length;i++){if(feedback[i]==="correct")continue;const ch=guess[i];if(remaining[ch]>0){feedback[i]="present";remaining[ch]--;}}const {data,error:se}=await db.rpc("wr_submit_guess",{p_room_id:room.id,p_round_id:round.id,p_player_id:player.id,p_token_hash:tokenHash,p_guess:guess});if(se)throw se;void notifyRoom(db,room.id,"guess_submitted").catch(()=>{});return json({...data,feedback});}
 if(action!=="state")throw new Error("Unknown action");const {data:players}=await db.from("wr_players").select("id,display_name,is_host,score,correct_count,joined_at").eq("room_id",room.id).order("joined_at");let round=null,submissions=[];if(room.current_round>0){const {data:r}=await db.from("wr_rounds").select("id,round_number,hint,answer,started_at,ends_at,ended_at").eq("room_id",room.id).eq("round_number",room.current_round).maybeSingle();round=r?{id:r.id,round_number:r.round_number,hint:r.hint,started_at:r.started_at,ends_at:r.ends_at,ended_at:r.ended_at,answer_length:String(r.answer||"").length,answer:r.ended_at?String(r.answer||""):null}:null;if(r){if(!r.ended_at&&Date.now()>=Date.parse(r.ends_at)){const endedAt=new Date().toISOString();await db.from("wr_rounds").update({ended_at:endedAt}).eq("id",r.id).is("ended_at",null);round={...round,ended_at:endedAt,answer:String(r.answer||"")};}const {data:subs}=await db.from("wr_submissions").select("player_id,guess,is_correct,submission_order,points_awarded,submitted_at").eq("round_id",r.id).order("submitted_at");submissions=subs||[];const allSolved=(players||[]).length>0&&(players||[]).every(p=>submissions.some(x=>x.player_id===p.id&&x.is_correct));if(allSolved&&!r.ended_at){const endedAt=new Date().toISOString();await db.from("wr_rounds").update({ended_at:endedAt}).eq("id",r.id).is("ended_at",null);round={...round,ended_at:endedAt,answer:String(r.answer||"")};}}}
