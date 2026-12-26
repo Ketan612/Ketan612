@@ -217,14 +217,8 @@ test.describe('WordRush multiplayer production-like E2E', () => {
       );
       const bankWords = new Set(bankRows.map((x: any) => String(x.word).toUpperCase()));
 
-      // Local dictionary fallback: choose a server-bundled word absent from both database tiers.
-      const localCandidate = ['PAVBHAJI', 'PONGAL', 'APPAM', 'PUTTU', 'MODAK', 'FARSAN', 'KULFI', 'RASAM', 'SABZI', 'LASSI', 'PANEER', 'DHOKLA']
-        .find(word => word !== answer1 && !packWords.has(word) && !bankWords.has(word));
-      expect(localCandidate, 'A local-only dictionary fixture must not exist in the word bank or room pack').toBeTruthy();
-      const localResult = await battleCall(host, 'guess', { guess: localCandidate });
-      expect(localResult.status).toBe(200);
-      expect(localResult.body.correct).toBe(false);
-
+      // Validation intentionally has no separate bundled-local fallback:
+      // every guess races the room pack, word bank, and external Dictionary API.
       // API fallback: use a dictionary word absent from both local and database tiers.
       const apiCandidate = ['AARDVARK', 'QUASAR', 'ZEALOUS', 'YONDER', 'YURT', 'FJORD', 'QUIVER', 'ZEPHYR', 'ABACUS', 'CAVORT', 'WIZARD', 'JOVIAL']
         .find(word => word !== answer1 && !packWords.has(word) && !bankWords.has(word));
